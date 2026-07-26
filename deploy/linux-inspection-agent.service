@@ -1,0 +1,20 @@
+[Unit]
+Description=Linux Inspection Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__SERVICE_USER__
+WorkingDirectory=/opt/linux-inspection-agent
+EnvironmentFile=/opt/linux-inspection-agent/.env
+ExecStart=/opt/linux-inspection-agent/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/linux-inspection-agent
+
+[Install]
+WantedBy=multi-user.target
