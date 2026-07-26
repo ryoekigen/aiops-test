@@ -27,6 +27,7 @@ jobs:
   deploy:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: production
     steps:
       - uses: actions/checkout@v4
@@ -79,7 +80,12 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$SERVER_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
-          scp -P "$SERVER_PORT" .deploy/app.tar.gz .deploy/.env \
+          scp -O -C \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=3 \
+            -P "$SERVER_PORT" \
+            .deploy/app.tar.gz .deploy/.env \
             "$SERVER_USER@$SERVER_HOST:/tmp/"
 
       - name: Install and restart agent
