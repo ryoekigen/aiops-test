@@ -1,0 +1,53 @@
+name: Remove Linux inspection agent
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+        run: |
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$SERVER_HOST"
+          test -n "$SERVER_KNOWN_HOSTS"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$SERVER_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Remove agent from server
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT }}
+        run: |
+          test -n "$SERVER_HOST"
+          test -n "$SERVER_USER"
+          SERVER_PORT="${SERVER_PORT:-22}"
+          ssh \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=3 \
+            -p "$SERVER_PORT" \
+            "$SERVER_USER@$SERVER_HOST" 'bash -s' <<'REMOTE'
+              set -euo pipefail
+              sudo -n systemctl disable --now linux-inspection-agent.service 2>/dev/null || true
+              sudo -n rm -f -- /etc/systemd/system/linux-inspection-agent.service
+              sudo -n systemctl daemon-reload
+              sudo -n rm -rf -- /opt/linux-inspection-agent
+              rm -f -- /tmp/app.tar.gz /tmp/.env
+              test ! -e /etc/systemd/system/linux-inspection-agent.service
+              test ! -e /opt/linux-inspection-agent
+              echo "Linux inspection agent cleanup completed."
+          REMOTE
