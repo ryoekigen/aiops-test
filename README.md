@@ -74,7 +74,7 @@ curl -X POST \
 推送到 `main` 后，[deploy.yml](.github/workflows/deploy.yml) 会：
 
 1. 在 Ubuntu Runner 上安装依赖并运行测试。
-2. 通过 SSH 上传代码和运行时 `.env`。
+2. 在 Runner 构建 Linux wheels，并通过 SSH 上传代码、依赖和运行时 `.env`。
 3. 在 `/opt/linux-inspection-agent` 创建虚拟环境。
 4. 安装并重启 `linux-inspection-agent.service`。
 
@@ -96,7 +96,7 @@ curl -X POST \
 ssh-keyscan -p 22 your-server.example.com
 ```
 
-服务器需预装 `python3`、`python3-venv`、`systemd`，并允许 GitHub Runner 通过 SSH 连接。生产环境建议只在内网开放 8000 端口，或在前面配置 HTTPS 反向代理。
+服务器需预装 `python3`、`python3-venv`、`systemd`，并允许 GitHub Runner 通过 SSH 连接。Python 依赖由 Runner 预先下载，服务器安装时不访问 PyPI。生产环境建议只在内网开放 8000 端口，或在前面配置 HTTPS 反向代理。
 
 ## 自动化测试
 

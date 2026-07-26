@@ -30,6 +30,9 @@ jobs:
     environment: production
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Build deployment archive
         env:
@@ -39,6 +42,7 @@ jobs:
           test -n "$MIMO_API_KEY"
           test -n "$AGENT_API_TOKEN"
           mkdir -p .deploy
+          python -m pip wheel --wheel-dir .deploy/wheels .
           printf '%s\n' \
             "MIMO_API_KEY=$MIMO_API_KEY" \
             "AGENT_API_TOKEN=$AGENT_API_TOKEN" \
@@ -55,7 +59,7 @@ jobs:
             --exclude=.env \
             --exclude=.pytest_cache \
             --exclude='*.egg-info' \
-            -czf .deploy/app.tar.gz app deploy pyproject.toml
+            -czf .deploy/app.tar.gz app deploy pyproject.toml .deploy/wheels
 
       - name: Copy archive to server
         env:
@@ -93,8 +97,10 @@ jobs:
             sudo install -m 600 /tmp/.env "$APP_DIR/.env"
             sudo chown -R "$(id -un):$(id -gn)" "$APP_DIR"
             python3 -m venv "$APP_DIR/.venv"
-            "$APP_DIR/.venv/bin/python" -m pip install --upgrade pip
-            "$APP_DIR/.venv/bin/python" -m pip install "$APP_DIR"
+            "$APP_DIR/.venv/bin/python" -m pip install \
+              --no-index \
+              --find-links "$APP_DIR/.deploy/wheels" \
+              "linux-inspection-agent==1.0.0"
             sed "s/__SERVICE_USER__/$(id -un)/g" \
               "$APP_DIR/deploy/linux-inspection-agent.service" \
               | sudo tee /etc/systemd/system/linux-inspection-agent.service >/dev/null
