@@ -1,0 +1,144 @@
+name: One-time Agent deployment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pytest -q
+
+      - name: Build archive and configure SSH
+        env:
+          MIMO_API_KEY: ${{ secrets.MIMO_API_KEY }}
+          AGENT_API_TOKEN: ${{ secrets.AGENT_API_TOKEN }}
+          SSH_PRIVATE_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+        run: |
+          test -n "$MIMO_API_KEY"
+          test -n "$AGENT_API_TOKEN"
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$SERVER_HOST"
+          test -n "$SERVER_KNOWN_HOSTS"
+          mkdir -p .deploy
+          printf '%s\n' \
+            "MIMO_API_KEY=$MIMO_API_KEY" \
+            "AGENT_API_TOKEN=$AGENT_API_TOKEN" \
+            "MIMO_BASE_URL=https://api.xiaomimimo.com/v1" \
+            "MIMO_MODEL=mimo-v2.5-pro" \
+            "MIMO_TIMEOUT_SECONDS=120" \
+            "INSPECTION_DISK_PATH=/" \
+            "INSPECTION_NETWORK_HOST=api.xiaomimimo.com" \
+            "INSPECTION_NETWORK_PORT=443" > .deploy/.env
+          tar -czf .deploy/app.tar.gz app deploy pyproject.toml
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$SERVER_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Upload within 60 seconds
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT }}
+        run: |
+          test -n "$SERVER_HOST"
+          test -n "$SERVER_USER"
+          SERVER_PORT="${SERVER_PORT:-22}"
+          timeout 60s scp \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=10 \
+            -o ServerAliveCountMax=2 \
+            -P "$SERVER_PORT" \
+            .deploy/app.tar.gz .deploy/.env \
+            "$SERVER_USER@$SERVER_HOST:/tmp/"
+
+      - name: Install and start within 3 minutes
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT }}
+        run: |
+          SERVER_PORT="${SERVER_PORT:-22}"
+          timeout 180s ssh \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=10 \
+            -o ServerAliveCountMax=2 \
+            -p "$SERVER_PORT" \
+            "$SERVER_USER@$SERVER_HOST" 'bash -s' <<'REMOTE'
+              set -euo pipefail
+              APP_DIR=/opt/linux-inspection-agent
+
+              cleanup() {
+                sudo -n systemctl disable --now linux-inspection-agent.service 2>/dev/null || true
+                if [ -e /etc/systemd/system/linux-inspection-agent.service ]; then
+                  sudo -n tar -cf /dev/null --remove-files -- \
+                    /etc/systemd/system/linux-inspection-agent.service || true
+                fi
+                sudo -n systemctl daemon-reload || true
+                if [ -e "$APP_DIR" ]; then
+                  sudo -n tar -cf /dev/null --remove-files -- "$APP_DIR" || true
+                fi
+                rm -f -- /tmp/app.tar.gz /tmp/.env
+              }
+              trap cleanup ERR INT TERM
+
+              sudo -n mkdir -p "$APP_DIR"
+              sudo -n tar -xzf /tmp/app.tar.gz -C "$APP_DIR"
+              sudo -n install -m 600 /tmp/.env "$APP_DIR/.env"
+              sudo -n chown -R "$(id -un):$(id -gn)" "$APP_DIR"
+              python3 -m venv "$APP_DIR/.venv"
+              "$APP_DIR/.venv/bin/python" -m pip install \
+                --timeout 30 \
+                --retries 2 \
+                "$APP_DIR"
+              sed "s/__SERVICE_USER__/$(id -un)/g" \
+                "$APP_DIR/deploy/linux-inspection-agent.service" \
+                | sudo -n tee /etc/systemd/system/linux-inspection-agent.service >/dev/null
+              sudo -n systemctl daemon-reload
+              sudo -n systemctl enable --now linux-inspection-agent.service
+              sleep 3
+              sudo -n systemctl is-active --quiet linux-inspection-agent.service
+              curl --fail --silent --show-error http://127.0.0.1:8000/health
+              sudo -n systemctl --no-pager --full status linux-inspection-agent.service
+              rm -f -- /tmp/app.tar.gz /tmp/.env
+              trap - ERR INT TERM
+          REMOTE
+
+      - name: Roll back after failure
+        if: failure()
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT }}
+        run: |
+          SERVER_PORT="${SERVER_PORT:-22}"
+          timeout 30s ssh -p "$SERVER_PORT" "$SERVER_USER@$SERVER_HOST" 'bash -s' <<'REMOTE' || true
+            sudo -n systemctl disable --now linux-inspection-agent.service 2>/dev/null || true
+            if [ -e /etc/systemd/system/linux-inspection-agent.service ]; then
+              sudo -n tar -cf /dev/null --remove-files -- \
+                /etc/systemd/system/linux-inspection-agent.service || true
+            fi
+            sudo -n systemctl daemon-reload || true
+            if [ -e /opt/linux-inspection-agent ]; then
+              sudo -n tar -cf /dev/null --remove-files -- \
+                /opt/linux-inspection-agent || true
+            fi
+            rm -f -- /tmp/app.tar.gz /tmp/.env
+          REMOTE
