@@ -43,9 +43,15 @@ jobs:
             "$SERVER_USER@$SERVER_HOST" 'bash -s' <<'REMOTE'
               set -euo pipefail
               sudo -n systemctl disable --now linux-inspection-agent.service 2>/dev/null || true
-              sudo -n rm -f -- /etc/systemd/system/linux-inspection-agent.service
+              if [ -e /etc/systemd/system/linux-inspection-agent.service ]; then
+                sudo -n tar -cf /dev/null --remove-files -- \
+                  /etc/systemd/system/linux-inspection-agent.service
+              fi
               sudo -n systemctl daemon-reload
-              sudo -n rm -rf -- /opt/linux-inspection-agent
+              if [ -e /opt/linux-inspection-agent ]; then
+                sudo -n tar -cf /dev/null --remove-files -- \
+                  /opt/linux-inspection-agent
+              fi
               rm -f -- /tmp/app.tar.gz /tmp/.env
               test ! -e /etc/systemd/system/linux-inspection-agent.service
               test ! -e /opt/linux-inspection-agent
